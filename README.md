@@ -1,113 +1,104 @@
-# 📜 Инструкция по созданию сервиса автозагрузки скриптов Linux
+# Автозапуск скриптов через systemd на Sailfish OS и ОС «Аврора»
 
-Данная инструкция поможет вам создать сервис, который будет автоматически запускать скрипты при старте системы на Linux-системе.
+Инструкция по настройке системного сервиса, который при загрузке устройства запускает исполняемые файлы `*.sh` из выбранного каталога. В примере используется `/home/defaultuser/Desktop`.
 
-## 🚀 Шаг 1. Создание директории для основного скрипта
+Перед настройкой проверьте имя пользователя и путь к каталогу на своём устройстве. Если они отличаются, замените `defaultuser` и `/home/defaultuser/Desktop` во всех примерах. Для установки сервиса потребуются права администратора. Сам сервис запускает скрипты от имени `defaultuser`.
 
-Для начала создайте директорию, в которой будет размещён основной скрипт. В будущем, возможно, потребуется переместить его в более подходящее место.
+## 1. Создайте скрипт запуска
 
-```bash
+С правами администратора создайте каталог и откройте файл:
+
+```sh
 mkdir -p /usr/local/bin
-```
-
-## ✍️ Шаг 2. Создание основного скрипта автозагрузки
-
-Создайте основной скрипт, который будет запускать все скрипты из директории `/home/defaultuser/Desktop`.
-
-```bash
 vi /usr/local/bin/run-startup-scripts.sh
 ```
 
-Добавьте в скрипт следующий код:
+Сохраните в файле:
 
-```bash
-#!/bin/bash
+```sh
+#!/bin/sh
 
-# Указываем директорию со скриптами
-SCRIPT_DIR="/home/defaultuser/Desktop"
+script_dir="/home/defaultuser/Desktop"
+status=0
 
-# Проверяем наличие директории и запускаем скрипты
-if [ -d "$SCRIPT_DIR" ]; then
-    echo "Директория $SCRIPT_DIR найдена. Запуск скриптов..."
-    for script in "$SCRIPT_DIR"/*.sh; do
-        if [ -x "$script" ]; then
-            echo "Запуск скрипта: $script"
-            sh "$script"
-        else
-            echo "Скрипт $script не является исполняемым"
-        fi
-    done
-else
-    echo "Директория $SCRIPT_DIR не найдена."
+if [ ! -d "$script_dir" ]; then
+    printf 'Каталог не найден: %s\n' "$script_dir" >&2
+    exit 1
 fi
+
+cd "$script_dir" || exit 1
+
+for script in "$script_dir"/*.sh; do
+    [ -f "$script" ] && [ -x "$script" ] || continue
+    printf 'Запуск: %s\n' "$script"
+    if ! "$script"; then
+        printf 'Ошибка при выполнении: %s\n' "$script" >&2
+        status=1
+    fi
+done
+
+exit "$status"
 ```
 
-Сделайте скрипт исполняемым:
-
-```bash
-chmod +x /usr/local/bin/run-startup-scripts.sh
+```sh
+chmod 755 /usr/local/bin/run-startup-scripts.sh
 ```
 
-## 🛠️ Шаг 3. Создание unit-файла systemd для автозагрузки скриптов
+## 2. Создайте unit-файл systemd
 
-Для автоматического запуска созданного скрипта при старте системы создайте unit-файл для systemd:
-
-```bash
-vi /etc/systemd/system/startup-scripts.service
-```
-
-Добавьте в файл следующее содержимое:
+С правами администратора создайте файл `/etc/systemd/system/startup-scripts.service`:
 
 ```ini
 [Unit]
-Description=Сервис для автозагрузки скриптов
-After=syslog.target network.target
+Description=Запуск пользовательских скриптов при загрузке
+After=network.target
 
 [Service]
-ExecStart=/bin/sh /usr/local/bin/run-startup-scripts.sh
-WorkingDirectory=/home/defaultuser/Desktop
-Restart=on-failure
-RestartSec=5s
-User=root
+Type=oneshot
+User=defaultuser
+ExecStart=/usr/local/bin/run-startup-scripts.sh
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-## ⚙️ Шаг 4. Активация сервиса
+Если домашний каталог на вашем устройстве становится доступен только после входа или разблокировки, системный запуск при загрузке может произойти раньше.
 
-После создания unit-файла, активируйте сервис командой:
+## 3. Добавьте тестовый скрипт
 
-```bash
-systemctl daemon-reload
-systemctl enable startup-scripts.service
-systemctl start startup-scripts.service
-```
+От имени `defaultuser` создайте каталог и откройте файл:
 
-## 📝 Шаг 5. Добавление скриптов в автозагрузку
-
-Чтобы добавить скрипт в автозагрузку, создайте его в каталоге `/home/defaultuser/Desktop`:
-
-```bash
+```sh
+mkdir -p /home/defaultuser/Desktop
 vi /home/defaultuser/Desktop/test-script.sh
 ```
 
-Пример содержимого скрипта:
-
-```bash
+```sh
 #!/bin/sh
-# Скрипт для записи логов в файл
-echo "Тестовый лог" >> /home/defaultuser/Desktop/test-script.log
+date >> /home/defaultuser/Desktop/test-script.log
 ```
 
-Сделайте его исполняемым:
-
-```bash
-chmod +x /home/defaultuser/Desktop/test-script.sh
+```sh
+chmod u+x /home/defaultuser/Desktop/test-script.sh
 ```
 
-Теперь этот скрипт будет автоматически запускаться при старте системы вместе с другими скриптами, которые находятся в каталоге `/home/defaultuser/Desktop`.
+Чтобы добавить другие скрипты, сохраните их в том же каталоге с расширением `.sh`. Укажите интерпретатор в первой строке каждого скрипта и выдайте владельцу право на выполнение.
 
----
+## 4. Включите и проверьте сервис
 
-📌 **Примечание:** Данная инструкция подходит для любых Linux-дистрибутивов. С помощью этих шагов вы сможете настроить удобную и гибкую систему автозагрузки скриптов на вашем сервере или рабочей станции.
+С правами администратора выполните:
+
+```sh
+systemctl daemon-reload
+systemctl enable startup-scripts.service
+systemctl start startup-scripts.service
+journalctl -u startup-scripts.service -b --no-pager
+```
+
+При успешном запуске в файле `/home/defaultuser/Desktop/test-script.log` появится дата и время. После выполнения всех скриптов сервис типа `oneshot` возвращается в состояние `inactive (dead)`.
+
+Чтобы отключить автозапуск при следующих загрузках, выполните:
+
+```sh
+systemctl disable startup-scripts.service
+```
